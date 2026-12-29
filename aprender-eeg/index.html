@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Aprender EEG</title>
+<style>
+:root{--bg:#f4f6f5;--card:#fff;--ink:#17231f;--mut:#5b6b65;--line:#d5deda;--ac:#0b6e5c;--sel:#0b6e5c22;--trace:#1d3b53;--hot:#b3401f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,Segoe UI,Roboto,sans-serif}
+header,main{max-width:1400px;margin:auto;padding:14px 16px}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+h1{font-size:22px;margin:0 auto 0 0}h2{font-size:19px;margin:0 0 6px}h3{font-size:16px;margin:16px 0 4px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:14px}
+button,select,.file{font:inherit;padding:7px 12px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--ink);cursor:pointer}
+button.p,.file{background:var(--ac);color:#fff;border-color:var(--ac)}
+button:focus-visible,select:focus-visible,.file:focus-within{outline:3px solid #e0a030}
+button:disabled{opacity:.5;cursor:default}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-bottom:10px}
+.bar label{font-size:13px;color:var(--mut);display:grid;gap:2px}
+canvas{display:block;width:100%}
+#eeg{touch-action:pan-y;cursor:crosshair}
+#pos{width:100%}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.tabs button[aria-selected=true]{background:var(--ac);color:#fff;border-color:var(--ac)}
+.try{border-left:4px solid var(--ac);background:var(--sel);padding:8px 12px;margin:10px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px}
+table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+td.n{white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:600}
+small,.mut{color:var(--mut)}
+pre{background:#17231f;color:#e4efea;padding:12px;border-radius:8px;overflow:auto;font-size:14px}
+#chs{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:8px}
+#msg{color:var(--hot);font-weight:600}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>
+ <h1>Aprender EEG</h1>
+ <label class="file">Abrir EDF<input id="file" type="file" accept=".edf,.EDF" style="width:1px;height:1px;opacity:0;position:absolute"></label>
+ <button id="demo">Usar sinal simulado</button>
+</header>
+<main>
+<div id="msg" role="status"></div>
+<div class="card" id="intro">
+ <h2>Comece por aqui</h2>
+ <p>Abra o seu EDF. Ele é lido direto do seu computador, aos pedaços, e não é enviado para lugar nenhum. Se quiser treinar antes, use o sinal simulado: são 10 minutos em que você já sabe a resposta de cada trecho.</p>
+ <p class="mut">Ferramenta de estudo. Não serve para laudo nem diagnóstico.</p>
+</div>
+<div id="app" hidden>
+<div class="card">
+ <div id="info" class="mut"></div>
+ <div class="bar" style="margin-top:8px">
+  <button id="prev" aria-label="Voltar uma tela">◀ Voltar</button><button id="next" aria-label="Avançar uma tela">Avançar ▶</button>
+  <label>Tempo na tela<select id="win"><option value="5">5 s</option><option value="10" selected>10 s</option><option value="20">20 s</option><option value="30">30 s</option><option value="60">60 s</option></select></label>
+  <label>Amplitude por faixa<select id="sens"><option>25</option><option>50</option><option selected>100</option><option>200</option><option>400</option><option>1000</option></select></label>
+  <label>Passa-alta<select id="hp"><option value="0">desligado</option><option value="0.3">0,3 Hz</option><option value="0.5" selected>0,5 Hz</option><option value="1">1 Hz</option><option value="5">5 Hz</option></select></label>
+  <label>Passa-baixa<select id="lp"><option value="0">desligado</option><option value="15">15 Hz</option><option value="35" selected>35 Hz</option><option value="70">70 Hz</option></select></label>
+  <label>Rede elétrica<select id="notch"><option value="0">desligado</option><option value="60" selected>corta 60 Hz</option><option value="50">corta 50 Hz</option></select></label>
+  <label>Referência<select id="ref"><option value="0">como gravado</option><option value="1">média dos EEG visíveis</option></select></label>
+  <label>Polaridade<select id="pol"><option value="1">positivo para cima</option><option value="-1">negativo para cima (clínica)</option></select></label>
+ </div>
+ <canvas id="eeg" height="520" aria-label="Traçado do EEG"></canvas>
+ <input id="pos" type="range" min="0" value="0" step="1" aria-label="Posição no exame">
+ <div id="selinfo"></div>
+ <details><summary>Escolher canais</summary><div id="chs"></div></details>
+</div>
+<div class="card">
+ <div class="tabs" role="tablist" id="tabs"></div>
+ <section data-t="1. Ver">
+  <h2>O que são essas linhas?</h2>
+  <p>Cada linha é a <b>diferença de tensão entre dois pontos</b>, ao longo do tempo. O nome diz o lugar: Fp e F são frontais, C central, P parietal, T temporal, O occipital. Número ímpar é lado esquerdo, par é direito, z é a linha média.</p>
+  <p>A gente descreve qualquer trecho com três perguntas: <b>qual o tamanho</b> da onda (µV), <b>quão rápida</b> ela é (Hz) e <b>onde</b> aparece. As próximas abas medem exatamente isso.</p>
+  <p>Na clínica, o EEG costuma ser desenhado com o <b>negativo para cima</b>. Aqui começa com o positivo para cima, igual ao gráfico do Octave. Troque em "Polaridade" ao comparar com um laudo ou um livro.</p>
+  <div class="try"><b>Experimente:</b> arraste o mouse sobre um pedaço de uma linha para selecionar. Depois troque o passa-baixa de 35 para 15 Hz e veja o que some. O filtro muda o que você enxerga, então nunca interprete sem saber qual está ligado.</div>
+ </section>
+ <section data-t="2. Medir" hidden>
+  <h2>Qual o tamanho e a forma da onda?</h2>
+  <p>Estatísticas do trecho selecionado, já com os filtros da tela.</p>
+  <div class="grid"><table id="stats"></table><div><canvas id="hist" height="240"></canvas><small>Histograma: quantas vezes cada amplitude aparece. A linha é a curva normal com a mesma média e o mesmo desvio.</small></div></div>
+  <div class="try"><b>Experimente:</b> compare um trecho calmo com um que tenha uma piscada ou movimento. A curtose dispara quando há picos raros e grandes: é um jeito simples de caçar artefato.</div>
+ </section>
+ <section data-t="3. Frequências" hidden>
+  <h2>Quão rápida é a onda?</h2>
+  <p>O sinal é uma soma de ondas lentas e rápidas. A transformada de Fourier separa essa soma, e o gráfico mostra <b>quanta energia existe em cada frequência</b>. Um pico quer dizer que há um ritmo ali.</p>
+  <canvas id="psd" height="280"></canvas>
+  <div class="grid"><table id="bands"></table><div><h3>Pistas para investigar</h3><ul id="hints"></ul><small>São hipóteses geradas por regras simples, não uma classificação.</small></div></div>
+  <div class="try"><b>Experimente:</b> selecione ao menos 4 segundos num canal occipital (O1 ou O2) em vigília de olhos fechados. O esperado é um pico entre 8 e 13 Hz, o ritmo alfa.</div>
+ </section>
+ <section data-t="4. Exame inteiro" hidden>
+  <h2>Como o sinal muda ao longo das horas?</h2>
+  <p>Aqui a mesma conta da aba 3 é repetida a cada <b>30 segundos</b> (uma "época") no canal escolhido, do começo ao fim. É onde a variabilidade do exame aparece.</p>
+  <div class="bar"><label>Canal<select id="nch"></select></label><button class="p" id="run">Analisar exame inteiro</button><span id="prog" role="status"></span></div>
+  <div id="night" hidden>
+   <h3>Espectrograma</h3><small>Eixo vertical: frequência. Amarelo é mais energia, roxo é menos.</small><canvas id="spec" height="200"></canvas>
+   <h3>Divisão entre as bandas</h3><div id="leg"></div><canvas id="stack" height="150"></canvas>
+   <h3>Desvio padrão (µV)</h3><small>Marcas vermelhas: épocas suspeitas (pico a pico acima de 500 µV ou sinal quase plano).</small><canvas id="sdc" height="110"></canvas>
+   <div class="try"><b>Experimente:</b> clique em qualquer ponto desses gráficos. O traçado lá em cima pula para aquele momento, e você vê com os olhos o que a estatística apontou.</div>
+   <h3>Resumo das épocas sem suspeita</h3><table id="nsum"></table>
+  </div>
+  <p class="mut">Esta análise usa o sinal gravado, sem os filtros nem a referência da tela, integrando de 0,5 a 45 Hz.</p>
+ </section>
+ <section data-t="5. Refazer no Octave" hidden>
+  <h2>Agora você faz a conta</h2>
+  <p>Baixe o trecho selecionado, abra o Octave na mesma pasta e rode o código. Não precisa de nenhum pacote. O CSV sai <b>sem filtro</b>: para comparar com a página, desligue os filtros e deixe a referência "como gravado".</p>
+  <div class="bar"><button class="p" id="csv1">Baixar trecho (CSV)</button><button id="csv2" disabled>Baixar épocas do exame (CSV)</button><button id="copy">Copiar código</button></div>
+  <pre id="oct"></pre>
+  <div class="try"><b>Experimente:</b> confira se o desvio padrão e a porcentagem de alfa batem com as abas 2 e 3. Depois troque a janela de 4 para 1 segundo e veja o pico ficar mais largo.</div>
+ </section>
+</div>
+</div>
+</main>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const BANDS=[["Delta",.5,4,"#3b4a9b","sono profundo; também suor e movimento lento"],["Teta",4,8,"#2f8fa8","sonolência e sono leve"],["Alfa",8,13,"#3a9d5d","vigília relaxada, olhos fechados, região occipital"],["Beta",13,30,"#d9992b","alerta; alguns sedativos aumentam"],["Gama",30,45,"#b3401f","no escalpo, muitas vezes é músculo"]];
+const nf=(x,d=1)=>Number.isFinite(x)?x.toLocaleString("pt-BR",{minimumFractionDigits:d,maximumFractionDigits:d}):"–";
+let E=null,t0=0,sel=null,view=null,night=null,tok=0,runTok=0;
+
+/* ---------- leitura do EDF ---------- */
+async function openEDF(blob){
+ const txt=async(a,b)=>new TextDecoder("latin1").decode(await blob.slice(a,b).arrayBuffer());
+ const h=await txt(0,256);
+ if(h.length<256||h.slice(0,8).trim()!=="0")throw Error("Este arquivo não parece um EDF válido.");
+ const ns=parseInt(h.slice(252,256)),hb=parseInt(h.slice(184,192)),rd=parseFloat(h.slice(244,252));
+ let nr=parseInt(h.slice(236,244));
+ if(!(ns>0)||!(rd>0)||hb!==256*(ns+1))throw Error("O cabeçalho deste EDF está incompleto ou fora do padrão.");
+ const s=await txt(256,hb);let p=0;
+ const f=w=>{const a=[];for(let i=0;i<ns;i++)a.push(s.slice(p+i*w,p+i*w+w).trim());p+=ns*w;return a};
+ const lab=f(16);f(80);const dim=f(8),pmin=f(8).map(Number),pmax=f(8).map(Number),dmin=f(8).map(Number),dmax=f(8).map(Number);f(80);const spr=f(8).map(Number);
+ let off=0;const ch=[];
+ for(let i=0;i<ns;i++){
+  const u=dim[i].toLowerCase().replace(/[µμ]/g,"u"),k=u==="uv"?1:u==="mv"?1e3:u==="v"?1e6:u==="nv"?1e-3:0,g=(pmax[i]-pmin[i])/(dmax[i]-dmin[i]);
+  if(!/annotations/i.test(lab[i])&&spr[i]>0&&Number.isFinite(g))ch.push({name:lab[i]||"canal "+(i+1),unit:k?"µV":dim[i],volt:!!k,gain:g*(k||1),base:(pmin[i]-dmin[i]*g)*(k||1),off,spr:spr[i],fs:spr[i]/rd,
+   eeg:!!k&&/^(EEG[\s:_-]*)?(Fp|AF|FC|FT|CP|TP|PO|F|C|P|O|T)(z|\d)/i.test(lab[i])});
+  off+=spr[i]*2;
+ }
+ const avail=Math.floor((blob.size-hb)/off);if(!(nr>0)||nr>avail)nr=avail;
+ if(!ch.length||nr<1)throw Error("Não encontrei sinais para mostrar neste arquivo.");
+ const c=h.slice(176,184).split(/[.:]/).map(Number);
+ return{blob,hb,rd,nr,rb:off,ch,dur:nr*rd,start:c.length===3&&c.every(Number.isFinite)?c[0]*3600+c[1]*60+c[2]:0,disc:h.slice(192,236).startsWith("EDF+D")};
+}
+async function read(chs,a,d){
+ a=Math.max(0,a);const b=Math.min(E.dur,a+d),e=E,r0=Math.min(e.nr-1,Math.floor(a/e.rd+1e-9)),r1=Math.min(e.nr,Math.max(r0+1,Math.ceil(b/e.rd-1e-9)));
+ const dv=new DataView(await e.blob.slice(e.hb+r0*e.rb,e.hb+r1*e.rb).arrayBuffer());
+ return chs.map(i=>{const c=e.ch[i],s0=Math.round(a*c.fs)-r0*c.spr,n=Math.max(0,Math.min(Math.round((b-a)*c.fs),(r1-r0)*c.spr-s0)),y=new Float64Array(n);
+  for(let k=0;k<n;k++){const q=s0+k,r=Math.floor(q/c.spr);y[k]=dv.getInt16(r*e.rb+c.off+(q-r*c.spr)*2,true)*c.gain+c.base}return y});
+}
+/* ---------- processamento ---------- */
+const mean=x=>{let s=0;for(const v of x)s+=v;return s/x.length};
+function biquad(x,type,f,fs,Q){
+ const w=2*Math.PI*f/fs,c=Math.cos(w),al=Math.sin(w)/(2*Q),a0=1+al;let b;
+ if(type==="lp")b=[(1-c)/2,1-c,(1-c)/2];else if(type==="hp")b=[(1+c)/2,-(1+c),(1+c)/2];else b=[1,-2*c,1];
+ const B=b.map(v=>v/a0),a1=-2*c/a0,a2=(1-al)/a0;
+ for(let pass=0;pass<2;pass++){let x1=0,x2=0,y1=0,y2=0;for(let i=0;i<x.length;i++){const v=x[i],y=B[0]*v+B[1]*x1+B[2]*x2-a1*y1-a2*y2;x2=x1;x1=v;y2=y1;y1=y;x[i]=y}x.reverse()}
+}
+function filt(x,fs){
+ const hp=+$("hp").value,lp=+$("lp").value,no=+$("notch").value;
+ if(hp){const m=mean(x);for(let i=0;i<x.length;i++)x[i]-=m;if(hp<fs/2)biquad(x,"hp",hp,fs,.7071)}
+ if(lp&&lp<fs/2)biquad(x,"lp",lp,fs,.7071);
+ if(no&&no<fs/2)biquad(x,"no",no,fs,15);
+ return x;
+}
+function fft(re,im){
+ const n=re.length;for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t}}
+ for(let L=2;L<=n;L<<=1){const h=L/2;for(let k=0;k<h;k++){const c=Math.cos(2*Math.PI*k/L),s=-Math.sin(2*Math.PI*k/L);for(let i=k;i<n;i+=L){const a=re[i+h]*c-im[i+h]*s,b=re[i+h]*s+im[i+h]*c;re[i+h]=re[i]-a;im[i+h]=im[i]-b;re[i]+=a;im[i]+=b}}}
+}
+function welch(x,fs){
+ const N=Math.min(x.length,Math.round(4*fs));if(N<8)return null;
+ let nfft=1;while(nfft<N)nfft*=2;const w=new Float64Array(N);let sw=0;for(let i=0;i<N;i++){w[i]=.5-.5*Math.cos(2*Math.PI*i/N);sw+=w[i]*w[i]}
+ const P=new Float64Array(nfft/2+1),st=Math.floor(N/2);let m=0;
+ for(let a=0;a+N<=x.length;a+=st){const s=x.subarray(a,a+N),mu=mean(s),re=new Float64Array(nfft),im=new Float64Array(nfft);for(let i=0;i<N;i++)re[i]=(s[i]-mu)*w[i];fft(re,im);for(let k=0;k<P.length;k++)P[k]+=(re[k]*re[k]+im[k]*im[k])*(k&&k<nfft/2?2:1)/(fs*sw);m++}
+ for(let k=0;k<P.length;k++)P[k]/=m;return{P,df:fs/nfft};
+}
+function bandP(S){const p=BANDS.map(([,a,b])=>{let s=0;for(let k=0;k<S.P.length;k++){const f=k*S.df;if(f>=a&&f<b)s+=S.P[k]*S.df}return s});const T=p.reduce((a,b)=>a+b,0);return{p,rel:p.map(v=>T>0?100*v/T:0)}}
+function stat(x,fs){
+ const n=x.length,m=mean(x);let v=0,q3=0,q4=0,mi=1/0,ma=-1/0,zc=0,d1=0;
+ for(let i=0;i<n;i++){const d=x[i]-m;v+=d*d;q3+=d*d*d;q4+=d*d*d*d;if(x[i]<mi)mi=x[i];if(x[i]>ma)ma=x[i];if(i){if((x[i]-m)*(x[i-1]-m)<0)zc++;d1+=(x[i]-x[i-1])**2}}
+ const s2=v/n;return{m,sd:Math.sqrt(v/(n-1)),pp:ma-mi,mi,ma,sk:q3/n/s2**1.5,ku:q4/n/s2**2,zc:zc/2/(n/fs),mob:Math.sqrt(d1/(n-1)/s2)*fs/(2*Math.PI)};
+}
+/* ---------- desenho ---------- */
+function ctx(c){const r=devicePixelRatio||1,h=c._h||(c._h=+c.getAttribute("height")),w=c.clientWidth;c.style.height=h+"px";c.width=w*r;c.height=h*r;const g=c.getContext("2d");g.setTransform(r,0,0,r,0,0);g.font="13px system-ui";return[g,w,h]}
+const clock=t=>{let s=Math.floor(E.start+t+1e-6)%86400;return[s/3600|0,(s/60|0)%60,s%60].map(v=>String(v).padStart(2,"0")).join(":")};
+const LM=92,shown=()=>E.ch.map((c,i)=>i).filter(i=>E.ch[i].on);
+function getWin(){return Math.min(+$("win").value,E.dur)}
+async function load(){
+ const my=++tok,win=getWin();t0=Math.max(0,Math.min(t0,E.dur-win));$("pos").value=t0;
+ const ids=shown(),a=Math.max(0,t0-5),raw=await read(ids,a,t0-a+win+5);if(my!==tok)return;
+ if($("ref").value==="1"){const g={};ids.forEach((i,k)=>{if(E.ch[i].eeg)(g[E.ch[i].fs]??=[]).push(k)});for(const ks of Object.values(g)){if(ks.length<2)continue;const n=raw[ks[0]].length;for(let j=0;j<n;j++){let s=0;for(const k of ks)s+=raw[k][j];s/=ks.length;for(const k of ks)raw[k][j]-=s}}}
+ const data=raw.map((x,k)=>{const c=E.ch[ids[k]];if(c.volt)filt(x,c.fs);const s=Math.round((t0-a)*c.fs);return x.slice(s,s+Math.round(win*c.fs))});
+ view={ids,data,win,t0};
+ if(!sel||!ids.includes(sel.ch)||sel.a<t0-1e-6||sel.b>t0+win+1e-6)sel=ids.length?{ch:sel&&ids.includes(sel.ch)?sel.ch:ids[0],a:t0,b:t0+win}:null;
+ draw();panels();
+}
+function draw(tmp){
+ const c=$("eeg"),n=view.ids.length;c._h=Math.max(300,Math.min(900,n*62+30));const[g,W,H]=ctx(c),w=W-LM,ph=H-26,rh=ph/Math.max(1,n),S=+$("sens").value;
+ g.clearRect(0,0,W,H);g.strokeStyle="#e3eae7";g.fillStyle="#5b6b65";const step=view.win<=10?1:view.win<=30?5:10;
+ for(let s=0;s<=view.win+1e-6;s+=step){const x=LM+s/view.win*w;g.beginPath();g.moveTo(x,0);g.lineTo(x,ph);g.stroke()}
+ const lab=W<700?2:4;for(let i=0;i<=lab;i++){g.textAlign=i===lab?"right":i?"center":"left";g.fillText(clock(view.t0+view.win*i/lab),LM+w*i/lab,H-7)}g.textAlign="left";
+ const q=tmp||sel;if(q){const k=view.ids.indexOf(q.ch);g.fillStyle="#0b6e5c22";g.fillRect(LM+(q.a-view.t0)/view.win*w,k*rh,(q.b-q.a)/view.win*w,rh)}
+ view.data.forEach((x,k)=>{const ci=E.ch[view.ids[k]],y0=(k+.5)*rh;let m=0,sc=rh/S;
+  if(!ci.volt||!ci.eeg){let a=1/0,b=-1/0;for(const v of x){if(v<a)a=v;if(v>b)b=v}m=(a+b)/2;sc=b>a?rh*.8/(b-a):1}else if(!+$("hp").value)m=mean(x);
+  g.fillStyle=q&&q.ch===view.ids[k]?"#0b6e5c":"#17231f";g.fillText(ci.name.replace(/^EEG\s+/i,"").slice(0,12),4,y0+1);if(!ci.eeg){g.fillStyle="#5b6b65";g.fillText("auto",4,y0+15)}
+  g.save();g.beginPath();g.rect(LM,Math.max(0,y0-rh*1.5),w,rh*3);g.clip();g.strokeStyle="#1d3b53";g.lineWidth=1;g.beginPath();const N=x.length,up=ci.eeg?+$("pol").value:1,Y=v=>y0-(v-m)*sc*up;
+  if(N>w*2)for(let p=0;p<w;p++){let a=1/0,b=-1/0;for(let j=Math.floor(p*N/w);j<Math.floor((p+1)*N/w);j++){if(x[j]<a)a=x[j];if(x[j]>b)b=x[j]}g.lineTo(LM+p,Y(a));g.lineTo(LM+p,Y(b))}
+  else for(let j=0;j<N;j++)g.lineTo(LM+j/N*w,Y(x[j]));g.stroke();g.restore()});
+}
+function segment(){if(!sel)return null;const k=view.ids.indexOf(sel.ch),c=E.ch[sel.ch],a=Math.round((sel.a-view.t0)*c.fs);return{c,x:view.data[k].slice(a,Math.round((sel.b-view.t0)*c.fs))}}
+function panels(){
+ const s=segment();if(!s||s.x.length<8)return;const{c,x}=s,st=stat(x,c.fs),u=c.unit;
+ $("selinfo").innerHTML="";$("selinfo").textContent=`Selecionado: ${c.name}, ${clock(sel.a)}, ${nf(sel.b-sel.a)} s. Faixa vertical de cada canal EEG: ${$("sens").value} µV.`;
+ const rows=[["Média",nf(st.m)+" "+u,"Deslocamento da linha de base. Com passa-alta ligado, fica perto de zero."],["Desvio padrão",nf(st.sd)+" "+u,"O tamanho típico da oscilação."],["Pico a pico",nf(st.pp)+" "+u,"Do ponto mais baixo ao mais alto."],["Assimetria",nf(st.sk,2),"Perto de 0: sobe e desce por igual."],["Curtose",nf(st.ku,2),"Perto de 3: parecido com a normal. Muito acima: picos raros e grandes."],["Cruzamentos por zero",nf(st.zc)+" Hz","Estimativa rápida da frequência, sem Fourier."],["Mobilidade (Hjorth)",nf(st.mob)+" Hz","Frequência média sentida pela inclinação do sinal."]];
+ $("stats").innerHTML=rows.map(r=>`<tr><td>${r[0]}<br><small>${r[2]}</small></td><td class="n">${r[1]}</td></tr>`).join("");
+ if(!$("hist").closest("section").hidden)hist(x,st,u);
+ const S=welch(x,c.fs),B=bandP(S);
+ $("bands").innerHTML="<tr><th>Banda</th><th>Parte do total</th></tr>"+BANDS.map((b,i)=>`<tr><td><b style="color:${b[3]}">${b[0]}</b> ${String(b[1]).replace(".",",")}–${b[2]} Hz<br><small>${b[4]}</small></td><td class="n">${nf(B.rel[i])}%</td></tr>`).join("");
+ if(!$("psd").closest("section").hidden)psd(S,u);
+ $("hints").replaceChildren(...hints(c,st,S,B,x.length/c.fs).map(t=>{const l=document.createElement("li");l.textContent=t;return l}));
+}
+function hints(c,st,S,B,d){
+ const o=[];if(!c.eeg)return["Este canal não tem nome de EEG. As bandas cerebrais não se aplicam a ele do mesmo jeito."];
+ if(d<4)o.push("Trecho com menos de 4 s: as frequências baixas ficam mal medidas. Selecione mais tempo.");
+ if(st.sd<.5)o.push("Sinal quase plano. Suspeite de eletrodo solto ou canal desligado.");
+ if(st.pp>300)o.push("Amplitude muito alta. Veja se aparece em vários canais ao mesmo tempo, o que sugere movimento.");
+ if(st.ku>6)o.push("Curtose alta: há picos isolados. Se for em Fp1 ou Fp2, pense primeiro em piscada.");
+ let bk=0,bv=0;for(let k=2;k<S.P.length-2;k++){const f=k*S.df;if(f<6||f>16)continue;const nb=[];for(let j=1;j<S.P.length;j++){const g=Math.abs(j*S.df-f);if(g>1.5&&g<3)nb.push(S.P[j])}const r=S.P[k]/mean(nb);if(r>bv){bv=r;bk=f}}
+ if(bv>4){if(bk>=8&&bk<=13)o.push(`Pico em ${nf(bk)} Hz. Se for occipital e sumir ao abrir os olhos, é alfa. Entre 11 e 13 Hz, em região central e em surtos curtos, pode ser fuso de sono.`);else if(bk>13)o.push(`Pico em ${nf(bk)} Hz. Surtos de 0,5 a 2 s em região central sugerem fuso de sono.`);else o.push(`Pico em ${nf(bk)} Hz, na faixa teta. Confira se há sonolência.`)}
+ if(B.rel[0]>70)o.push(st.pp>75?"Delta domina, com amplitude alta. Pode ser sono profundo, suor ou movimento. Ondas de sono profundo duram minutos e aparecem dos dois lados.":"Delta domina, mas com amplitude baixa. É comum em qualquer EEG e, sozinho, não indica sono profundo.");
+ if(B.rel[3]+B.rel[4]>40)o.push("Muita energia rápida. Teste o passa-baixa em 15 Hz: se o traçado limpar, músculo é um forte candidato.");
+ if(!o.length)o.push("Nada se destaca pelas regras. Compare com outro canal ou outro horário.");return o;
+}
+function hist(x,st,u){
+ const[g,W,H]=ctx($("hist")),n=40,b=new Array(n).fill(0),r=st.pp||1;for(const v of x)b[Math.min(n-1,(v-st.mi)/r*n|0)]++;
+ const pk=x.length*(r/n)/(st.sd*Math.sqrt(2*Math.PI)),M=Math.max(...b,pk);g.fillStyle="#7fb5a8";b.forEach((v,i)=>g.fillRect(i*W/n,H-22-v/M*(H-30),W/n-1,v/M*(H-30)));
+ g.strokeStyle="#b3401f";g.lineWidth=2;g.beginPath();for(let p=0;p<=W;p+=3){const z=(st.mi+p/W*r-st.m)/st.sd;g.lineTo(p,H-22-pk*Math.exp(-z*z/2)/M*(H-30))}g.stroke();
+ g.fillStyle="#5b6b65";g.fillText(nf(st.mi)+" "+u,0,H-5);g.textAlign="right";g.fillText(nf(st.ma)+" "+u,W,H-5);
+}
+function psd(S,u){
+ const[g,W,H]=ctx($("psd")),F=Math.min(70,(S.P.length-1)*S.df),k0=Math.ceil(.5/S.df),L=8,w=W-L,hh=H-24;let a=1/0,b=-1/0;const db=[];
+ for(let k=k0;k*S.df<=F;k++){const v=10*Math.log10(S.P[k]+1e-12);db.push([k*S.df,v]);if(v>b)b=v}
+ a=b-60;const X=f=>L+f/F*w,Y=v=>12+(b-Math.max(v,a))/(b-a)*(hh-12);
+ BANDS.forEach(([n,f1,f2,c])=>{if(f1>=F)return;const e=Math.min(f2,F);g.fillStyle=c+"26";g.fillRect(X(f1),0,X(e)-X(f1),hh);g.fillStyle=c;if(X(e)-X(f1)>32)g.fillText(n,X(f1)+3,13)});
+ g.strokeStyle="#1d3b53";g.lineWidth=2;g.beginPath();db.forEach(([f,v])=>g.lineTo(X(f),Y(v)));g.stroke();
+ g.fillStyle="#5b6b65";g.textAlign="center";for(let f=10;f<F;f+=10)g.fillText(f+" Hz",X(f),H-6);g.textAlign="right";g.fillText(`potência em dB (${u}²/Hz)`,W-4,30);
+}
+/* ---------- exame inteiro ---------- */
+async function runNight(){
+ const my=++runTok,i=+$("nch").value,c=E.ch[i],ep=30,n=Math.floor(E.dur/ep);
+ if(n<2){$("prog").textContent="O exame precisa ter pelo menos 1 minuto.";return}
+ $("run").disabled=true;$("csv2").disabled=true;const R=[],CH=10;
+ try{for(let e=0;e<n;e+=CH){const m=Math.min(CH,n-e),[x]=await read([i],e*ep,m*ep);if(my!==runTok)return;
+  for(let j=0;j<m;j++){const s=x.subarray(Math.round(j*ep*c.fs),Math.round((j+1)*ep*c.fs)),st=stat(s,c.fs),S=welch(s,c.fs),B=bandP(S),bad=c.volt&&(st.pp>500||st.sd<.5),sp=[];
+   for(let f=0;f<60;f++){let q=0,z=0;for(let k=Math.max(1,Math.ceil(f*.5/S.df));k*S.df<(f+1)*.5&&k<S.P.length;k++){q+=S.P[k];z++}sp.push(z?Math.log10(q/z+1e-9):NaN)}
+   R.push({t:(e+j)*ep,sd:st.sd,pp:st.pp,ku:st.ku,rel:B.rel,bad,sp})}
+  $("prog").textContent=`${Math.round(100*(e+m)/n)}%`;await new Promise(r=>setTimeout(r))}
+ night={R,c};$("night").hidden=false;$("csv2").disabled=false;$("prog").textContent=`${n} épocas analisadas em ${c.name}. ${R.filter(r=>r.bad).length} suspeitas.`;drawNight();
+ }catch(err){fail(err)}finally{$("run").disabled=false}
+}
+function drawNight(){
+ if(!night||$("night").closest("section").hidden)return;const{R}=night,n=R.length;
+ {const[g,W,H]=ctx($("spec")),h=H-20,v=R.flatMap(r=>r.sp).filter(Number.isFinite).sort((a,b)=>a-b),a=v[v.length*.05|0],b=v[v.length*.95|0],st=[[68,1,84],[59,82,139],[33,145,140],[94,201,98],[253,231,37]];
+  R.forEach((r,i)=>r.sp.forEach((q,f)=>{if(!Number.isFinite(q))return;const z=Math.max(0,Math.min(.9999,(q-a)/(b-a||1)))*4,k=z|0,d=z-k;g.fillStyle=`rgb(${st[k].map((s,j)=>Math.round(s+(st[k+1][j]-s)*d))})`;g.fillRect(i*W/n,h-(f+1)*h/60,W/n+1,h/60+1)}));
+  g.fillStyle="#fff";for(const f of[10,20])g.fillText(f+" Hz",4,h-f/30*h+4);axis(g,W,H)}
+ {const[g,W,H]=ctx($("stack")),h=H-20;R.forEach((r,i)=>{let y=h;r.rel.forEach((p,k)=>{const d=p/100*h;g.fillStyle=BANDS[k][3];g.fillRect(i*W/n,y-d,W/n+.6,d+.5);y-=d})});axis(g,W,H)}
+ {const[g,W,H]=ctx($("sdc")),h=H-20,s=R.map(r=>r.sd).sort((a,b)=>a-b),M=(s[n*.98|0]||1)*1.15;R.forEach((r,i)=>{if(r.bad){g.fillStyle="#b3401f";g.fillRect(i*W/n,0,Math.max(2,W/n),7)}});g.strokeStyle="#1d3b53";g.beginPath();R.forEach((r,i)=>g.lineTo((i+.5)*W/n,h-Math.min(1,r.sd/M)*(h-10)));g.stroke();g.fillStyle="#5b6b65";g.fillText("máx. "+nf(M)+" ",4,20);axis(g,W,H)}
+ $("leg").innerHTML=BANDS.map(b=>`<b style="color:${b[3]};margin-right:12px">■ ${b[0]}</b>`).join("");
+ const G=R.filter(r=>!r.bad),q=(f,p)=>{const v=G.map(f).sort((a,b)=>a-b);return v[Math.floor(p*(v.length-1))]},row=(l,f,u)=>`<tr><td>${l}</td><td class="n">${nf(q(f,.5))}${u}</td><td class="n">${nf(q(f,.25))} a ${nf(q(f,.75))}${u}</td></tr>`;
+ $("nsum").innerHTML=G.length?"<tr><th>Medida</th><th>Mediana</th><th>Metade central das épocas</th></tr>"+row("Desvio padrão",r=>r.sd," "+night.c.unit)+BANDS.map((b,i)=>row(b[0],r=>r.rel[i],"%")).join(""):"<tr><td>Todas as épocas ficaram suspeitas neste canal.</td></tr>";
+}
+function axis(g,W,H){g.fillStyle="#5b6b65";const k=W<600?2:6,T=night.R.length*30;for(let i=0;i<=k;i++){g.textAlign=i===k?"right":i?"center":"left";g.fillText(clock(T*i/k).slice(0,5),W*i/k,H-5)}g.textAlign="left"}
+/* ---------- Octave ---------- */
+$("oct").textContent=`d  = dlmread('trecho_eeg.csv', ',', 1, 0);  % pula o cabecalho
+t  = d(:,1);   x = d(:,2);
+fs = round((numel(t)-1) / (t(end)-t(1)) * 1000) / 1000;
+
+% 1) Medir
+printf('Desvio padrao: %.1f\\n', std(x));
+printf('Pico a pico:   %.1f\\n', max(x) - min(x));
+
+% 2) Frequencias: media de janelas de 4 s (metodo de Welch)
+N    = min(numel(x), round(4*fs));
+nfft = 2^nextpow2(N);
+w    = 0.5 - 0.5*cos(2*pi*(0:N-1)'/N);     % janela de Hann
+P    = zeros(nfft/2+1, 1);   m = 0;
+for a = 1:floor(N/2):numel(x)-N+1
+  s = x(a:a+N-1);
+  X = fft((s - mean(s)) .* w, nfft);
+  p = abs(X(1:nfft/2+1)).^2 / (fs*sum(w.^2));
+  p(2:end-1) *= 2;
+  P += p;   m++;
+end
+P /= m;
+f = (0:nfft/2)' * fs/nfft;
+
+% 3) Quanto do sinal e alfa?
+total = sum(P(f >= 0.5 & f < 45));
+alfa  = sum(P(f >= 8   & f < 13));
+printf('Alfa: %.1f%%\\n', 100*alfa/total);
+
+% 4) Ver
+subplot(2,1,1); plot(t, x);              xlabel('tempo (s)');
+subplot(2,1,2); plot(f, 10*log10(P));    xlabel('frequencia (Hz)'); xlim([0.5 45]);`;
+function save(name,txt){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([txt],{type:"text/csv"}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5e3)}
+$("csv1").onclick=async()=>{if(!sel)return;const c=E.ch[sel.ch],a=Math.round(sel.a*c.fs)/c.fs,[x]=await read([sel.ch],a,sel.b-sel.a);save("trecho_eeg.csv","tempo_s,sinal\n"+Array.from(x,(v,i)=>(a+i/c.fs).toFixed(6)+","+v.toFixed(4)).join("\n")+"\n")};
+$("csv2").onclick=()=>save("epocas_eeg.csv","inicio_s,desvio_padrao,pico_a_pico,curtose,delta_pct,teta_pct,alfa_pct,beta_pct,gama_pct,suspeita\n"+night.R.map(r=>[r.t,r.sd.toFixed(3),r.pp.toFixed(3),r.ku.toFixed(3),...r.rel.map(v=>v.toFixed(3)),+r.bad].join(",")).join("\n")+"\n");
+$("copy").onclick=async()=>{try{await navigator.clipboard.writeText($("oct").textContent);$("copy").textContent="Copiado"}catch{getSelection().selectAllChildren($("oct"));$("copy").textContent="Selecionado: use Ctrl+C"}setTimeout(()=>$("copy").textContent="Copiar código",2500)};
+/* ---------- sinal simulado: gera um EDF de verdade ---------- */
+function demoEDF(){
+ const L=["EEG Fp1","EEG Fp2","EEG C3","EEG C4","EEG O1","EEG O2"],fs=200,T=600,ns=6,P=(s,n)=>String(s).padEnd(n).slice(0,n),each=(f,n)=>L.map((l,i)=>P(f(l,i),n)).join("");
+ const h=P("0",8)+P("X",80)+P("Sinal simulado",80)+"01.01.2622.00.00"+P(256*7,8)+P("",44)+P(T,8)+P(1,8)+P(ns,4)+each(l=>l,16)+each(()=>"",80)+each(()=>"uV",8)+each(()=>-1000,8)+each(()=>1000,8)+each(()=>-32768,8)+each(()=>32767,8)+each(()=>"",80)+each(()=>fs,8)+each(()=>"",32);
+ const D=new Int16Array(T*ns*fs);let sd=7;const rnd=()=>(sd=(sd*16807)%2147483647)/2147483647-.5,lo=new Float64Array(ns);
+ for(let s=0;s<T;s++)for(let c=0;c<ns;c++)for(let j=0;j<fs;j++){const t=s+j/fs,ph=t/150|0,O=c>3,F=c<2,C=!O&&!F,tp=2*Math.PI*t;lo[c]=.97*lo[c]+rnd()*6;let v=lo[c]+rnd()*8;
+  if(ph===0){v+=rnd()*14;if(F){const b=(t%7)-3;v+=130*Math.exp(-b*b/.02)}}
+  if(ph===1)v+=(O?28:C?8:4)*Math.sin(tp*10)*(1+.4*Math.sin(tp*.3));
+  if(ph===2){v+=9*Math.sin(tp*5.5);const q=(t%9)-4;v+=(C?26:8)*Math.exp(-q*q/.18)*Math.sin(tp*13.5)}
+  if(ph===3)v+=(O?35:55)*Math.sin(tp*1.1+c*.1)+(O?10:18)*Math.sin(tp*1.9);
+  if(c===3)v+=12*Math.sin(tp*60);
+  D[(s*ns+c)*fs+j]=Math.max(-32768,Math.min(32767,Math.round(v*32.7675)))}
+ return new Blob([h,D.buffer]);
+}
+/* ---------- interface ---------- */
+function fail(e){$("msg").textContent=e.message||String(e)}
+async function start(blob,demo){
+ $("msg").textContent="Abrindo…";
+ try{const e=await openEDF(blob);E=e;t0=0;sel=null;night=null;runTok++;$("run").disabled=false;$("night").hidden=true;$("csv2").disabled=true;$("prog").textContent="";
+  const hasE=e.ch.some(c=>c.eeg);let k=0;e.ch.forEach(c=>{c.on=(hasE?c.eeg:true)&&k<20;if(c.on)k++});
+  $("app").hidden=false;$("intro").hidden=!demo;if(demo)$("intro").innerHTML="<h2>Sinal simulado</h2><p>São 4 trechos de 2 min 30 s, em ordem: <b>1)</b> olhos abertos com piscadas em Fp1 e Fp2; <b>2)</b> olhos fechados, com alfa em O1 e O2; <b>3)</b> sono leve, com fusos em C3 e C4; <b>4)</b> sono profundo, com ondas lentas. O canal C4 tem ruído de 60 Hz de propósito: suba o passa-baixa para 70 Hz e desligue o corte de 60 Hz para ver.</p>";
+  const fs=[...new Set(e.ch.map(c=>c.fs))].map(v=>nf(v,v%1?1:0)+" Hz").join(", ");$("info").textContent=`${e.ch.length} canais, ${nf(e.dur/3600,2)} h de registro, início às ${clock(0)}, amostragem ${fs}. Identificação do paciente não é exibida.`;
+  $("chs").replaceChildren(...e.ch.map(c=>{const l=document.createElement("label"),b=document.createElement("input");b.type="checkbox";b.checked=c.on;b.onchange=()=>{c.on=b.checked;if(!shown().length){c.on=b.checked=true}go()};l.append(b," "+c.name);return l}));
+  $("nch").replaceChildren(...e.ch.map((c,i)=>new Option(c.name,i)));$("nch").value=Math.max(0,e.ch.findIndex(c=>c.eeg&&/C[34z]/i.test(c.name)));if(!$("nch").value)$("nch").value=0;
+  $("pos").max=Math.max(0,Math.floor(e.dur-getWin()));$("msg").textContent=e.disc?"Atenção: este EDF tem interrupções na gravação. Os horários mostrados podem não bater com o relógio.":"";await load();
+ }catch(err){fail(err)}
+}
+const go=()=>load().catch(fail);
+$("file").onchange=e=>{const f=e.target.files[0];if(f)start(f);e.target.value=""};$("demo").onclick=()=>start(demoEDF(),true);
+const move=d=>{t0+=d*getWin();go()};$("prev").onclick=()=>move(-1);$("next").onclick=()=>move(1);
+addEventListener("keydown",e=>{if(!E||/INPUT|SELECT/.test(e.target.tagName))return;if(e.key==="ArrowRight")move(1);if(e.key==="ArrowLeft")move(-1)});
+$("pos").oninput=()=>{t0=+$("pos").value;go()};
+$("win").onchange=()=>{$("pos").max=Math.max(0,Math.floor(E.dur-getWin()));sel=sel&&{ch:sel.ch,a:-1,b:-1};go()};
+for(const i of["sens","hp","lp","notch","ref","pol"])$(i).onchange=go;
+let drag=null;const at=e=>{const r=$("eeg").getBoundingClientRect(),n=view.ids.length;return{t:view.t0+Math.max(0,Math.min(1,(e.clientX-r.left-LM)/(r.width-LM)))*view.win,k:Math.max(0,Math.min(n-1,Math.floor((e.clientY-r.top)/((r.height-26)/n))))}};
+$("eeg").onpointerdown=e=>{if(!view.ids.length)return;const p=at(e);drag={ch:view.ids[p.k],s:p.t};$("eeg").setPointerCapture(e.pointerId)};
+const rng=e=>{const p=at(e);return{ch:drag.ch,a:Math.min(drag.s,p.t),b:Math.max(drag.s,p.t)}};
+$("eeg").onpointermove=e=>{if(drag)draw(rng(e))};
+$("eeg").onpointerup=e=>{if(!drag)return;const r=rng(e);sel=r.b-r.a<.25?{ch:drag.ch,a:view.t0,b:view.t0+view.win}:r;drag=null;draw();panels()};
+$("eeg").onpointercancel=()=>{drag=null;draw()};
+$("run").onclick=runNight;
+for(const i of["spec","stack","sdc"]){$(i).style.cursor="pointer";$(i).onclick=e=>{const r=$(i).getBoundingClientRect();t0=Math.floor((e.clientX-r.left)/r.width*night.R.length)*30;go();$("eeg").scrollIntoView({behavior:"smooth",block:"center"})}}
+const secs=[...document.querySelectorAll("section[data-t]")];
+secs.forEach((s,i)=>{const b=document.createElement("button");b.textContent=s.dataset.t;b.setAttribute("role","tab");b.setAttribute("aria-selected",i===0);b.onclick=()=>{secs.forEach((q,j)=>{q.hidden=j!==i;$("tabs").children[j].setAttribute("aria-selected",j===i)});if(view)panels();drawNight()};$("tabs").append(b)});
+let rz;addEventListener("resize",()=>{clearTimeout(rz);rz=setTimeout(()=>{if(view){draw();panels();drawNight()}},150)});
+</script>
+</body>
+</html>
